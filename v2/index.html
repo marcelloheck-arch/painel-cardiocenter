@@ -927,6 +927,19 @@ body {
     font-size: 12px;
   }
 
+  /* 29/12: barra da teleconsulta no chat (data e Pix sem digitar) */
+  #tabAgendamentos .tele-barra { display: none; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; margin-bottom: 8px;
+    border: 1px solid var(--cinza-borda); border-radius: 10px; background: #f4f8ff; font-size: 12px; }
+  #tabAgendamentos .tele-barra.visivel { display: flex; }
+  #tabAgendamentos .tele-barra .tele-titulo { font-weight: 600; margin-right: 4px; }
+  #tabAgendamentos .tele-barra label { display: flex; align-items: center; gap: 4px; }
+  #tabAgendamentos .tele-barra input { font: inherit; padding: 4px 6px; border: 1px solid var(--cinza-borda); border-radius: 6px; }
+  #tabAgendamentos .tele-barra .tele-btn { padding: 6px 10px; font-size: 12px; border: none; border-radius: 8px; cursor: pointer; color: #fff; background: var(--azul); }
+  #tabAgendamentos .tele-barra .tele-btn.pix { background: #0b8a5f; }
+  #tabAgendamentos .tele-barra .tele-btn.ok { background: #5b5f97; }
+  #tabAgendamentos .tele-barra .tele-btn:disabled { opacity: .5; cursor: default; }
+  #tabAgendamentos .tele-barra .tele-status { flex-basis: 100%; color: #555; }
+
   
 
   #tabAgendamentos .bolha-citacao { white-space:normal; border-left:3px solid currentColor; background:rgba(0,0,0,.06); border-radius:6px;
@@ -1657,6 +1670,18 @@ function montarMensagemConfirmacao(a) {
   const tipo = a.tipo_solicitacao || 'novo';
   const primeiroNome = a.nome ? a.nome.split(' ')[0] : '';
 
+  // 29/12: teleconsulta (o chat do painel usa os botões da barra; este modelo vale para o botão do WhatsApp)
+  if (ehTeleconsulta(a)) {
+    let msg = `Olá${primeiroNome ? ', ' + primeiroNome : ''}! Aqui é da Cardiocenter.`;
+    msg += `\n\nTemos este horário para a sua teleconsulta com o Dr. José Antonio Carvalho:`;
+    msg += `\n📅 Data: [DIGITE A DATA AQUI]`;
+    msg += `\n🕐 Horário: [DIGITE O HORÁRIO AQUI]`;
+    msg += `\n💻 Consulta online, por vídeo. O link da sala é enviado na véspera.`;
+    msg += `\n💰 Valor: R$ 250,00, pago por Pix.`;
+    msg += `\n\nPodemos confirmar? Se preferir outra data, é só nos avisar.`;
+    return msg;
+  }
+
   if (tipo === 'cancelamento') {
     let msg = `Olá${primeiroNome ? ', ' + primeiroNome : ''}! Aqui é da Cardiocenter.`;
     msg += `\n\nRecebemos seu pedido de cancelamento da consulta/exame do dia ${a.data_consulta_atual || '[data]'}.`;
@@ -1819,7 +1844,10 @@ async function abrirChat(id, telefone, nome, precisaAssumirPrimeiro) {
   // somente para cards de agendamento (novo/cancelamento/remarcacao) ainda não concluídos.
   const agendamentoChat = todosAgendamentos.find(x => x.id === id);
   const tipoChat = agendamentoChat ? (agendamentoChat.tipo_solicitacao || 'novo') : '';
-  if (agendamentoChat && tipoChat !== 'duvida_valor' && agendamentoChat.status !== 'concluido') {
+  teleMostrar(agendamentoChat);   // 29/12: barra da teleconsulta (só em card de teleconsulta não concluído)
+  if (ehTeleconsulta(agendamentoChat)) {
+    document.getElementById('chatInput').value = '';   // a mensagem sai pelos botões da barra
+  } else if (agendamentoChat && tipoChat !== 'duvida_valor' && agendamentoChat.status !== 'concluido') {
     document.getElementById('chatInput').value = montarMensagemConfirmacao(agendamentoChat);
   } else {
     document.getElementById('chatInput').value = '';
@@ -2006,6 +2034,106 @@ function conferirMensagemConfirmacao(texto, hoje) {
   return { texto: saida, passadas };
 }
 
+// ===== 29/12: TELECONSULTA (Dr. José) — data e Pix pelos botões do chat, sem digitar =====
+// O agente coleta os dados e cria o card "Teleconsulta (online) - ...". A atendente verifica a agenda interna,
+// escolhe data e horário e clica em "Oferecer data". Se o paciente pedir outra data, troca só os campos e clica de novo.
+// Depois que o paciente confirmar, "Enviar Pix" manda as instruções (com o prazo de 30 minutos) e o Pix copia e cola.
+const TELE_PIX_COPIA_COLA = '00020126360014br.gov.bcb.pix0114+55489991158945204000053039865406250.005802BR5920CARDIOCENTER CLINICA6013FLORIANOPOLIS62160512TELECONSULTA63048E25';
+const TELE_DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+function ehTeleconsulta(a) { return !!a && /^teleconsulta/i.test(String(a.servico || '')); }
+function teleChave() { return 'tele_card_' + _chatId; }
+function teleLer() { try { return JSON.parse(localStorage.getItem(teleChave()) || '{}') || {}; } catch (e) { return {}; } }
+function teleSalvar(o) { try { localStorage.setItem(teleChave(), JSON.stringify(Object.assign(teleLer(), o))); } catch (e) {} }
+function teleGuardar() { teleSalvar({ data: document.getElementById('teleData').value, hora: document.getElementById('teleHora').value }); }
+function teleStatus(txt) { const el = document.getElementById('teleStatus'); if (el) el.textContent = txt || ''; }
+function teleMostrar(a) {
+  const barra = document.getElementById('teleBarra');
+  if (!barra) return;
+  const mostrar = ehTeleconsulta(a) && a.status !== 'concluido';
+  barra.classList.toggle('visivel', mostrar);
+  if (!mostrar) return;
+  const s = teleLer();
+  const hoje = new Date();
+  document.getElementById('teleData').min = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+  document.getElementById('teleData').value = s.data || '';
+  document.getElementById('teleHora').value = s.hora || '18:30';
+  teleStatus(s.ofertaTxt ? `Última data oferecida: ${s.ofertaTxt}.` + (s.pixAte ? ` Pix enviado, prazo até ${s.pixAte}.` : '') : 'Verifique a agenda, escolha a data e o horário e clique em "Oferecer data".');
+}
+function teleDataHora() {
+  const d = document.getElementById('teleData').value, h = document.getElementById('teleHora').value;
+  if (!d || !h) { mostrarToast('Escolha a data e o horário da teleconsulta.', 'aviso'); return null; }
+  const [a, m, dia] = d.split('-').map(Number);
+  const dt = new Date(a, m - 1, dia);
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+  if (dt < hoje) { mostrarToast('Essa data já passou.', 'erro'); return null; }
+  const p = n => String(n).padStart(2, '0');
+  const [hh, mm] = h.split(':');
+  return { data: `${p(dia)}/${p(m)}/${a} (${TELE_DIAS[dt.getDay()]})`, curta: `${p(dia)}/${p(m)}`, hora: `${hh}h${mm}` };
+}
+function teleNome() {
+  const a = todosAgendamentos.find(x => x.id === _chatId);
+  const nome = (a && a.nome) || _chatNome || '';
+  return nome && nome !== 'Paciente' ? nome.split(' ')[0] : '';
+}
+function teleColocarNoCampo(texto) {
+  const input = document.getElementById('chatInput');
+  input.value = texto;
+  autoAjustarChatInput();
+  input.focus();
+}
+function teleOferecerData() {
+  const dh = teleDataHora(); if (!dh) return;
+  const nome = teleNome();
+  let msg = `Olá${nome ? ', ' + nome : ''}! Aqui é da Cardiocenter.`;
+  msg += `\n\nTemos este horário para a sua teleconsulta com o Dr. José Antonio Carvalho:`;
+  msg += `\n📅 Data: ${dh.data}`;
+  msg += `\n🕐 Horário: ${dh.hora}`;
+  msg += `\n💻 Consulta online, por vídeo. O link da sala é enviado na véspera.`;
+  msg += `\n💰 Valor: R$ 250,00, pago por Pix.`;
+  msg += `\n\nPodemos confirmar? Se preferir outra data, é só nos avisar.`;
+  teleColocarNoCampo(msg);
+  teleSalvar({ data: document.getElementById('teleData').value, hora: document.getElementById('teleHora').value, ofertaTxt: `${dh.data} às ${dh.hora}`, pixAte: null });
+  teleStatus(`Mensagem pronta com ${dh.data} às ${dh.hora}. Confira e clique em enviar. Para outra data, troque os campos e clique de novo em "Oferecer data".`);
+}
+async function teleEnviarPix() {
+  const dh = teleDataHora(); if (!dh) return;
+  if (!confirm(`Enviar o Pix da teleconsulta de ${dh.data} às ${dh.hora}?\n\nSó envie depois que o paciente confirmar essa data.`)) return;
+  const limite = new Date(Date.now() + 30 * 60000);
+  const ate = `${String(limite.getHours()).padStart(2, '0')}h${String(limite.getMinutes()).padStart(2, '0')}`;
+  const msg = `Teleconsulta com o Dr. José Antonio Carvalho: ${dh.data}, às ${dh.hora}.`
+    + `\n\nPara confirmar, faça o Pix de R$ 250,00 para a Cardiocenter Clínica Cardiológica.`
+    + `\n⏱️ O horário fica reservado por 30 minutos, até as ${ate}.`
+    + `\n\n🔑 Chave Pix (celular): 48 99911-5894`
+    + `\nOu use o código Pix copia e cola da próxima mensagem.`
+    + `\n\n📎 Depois de pagar, envie o comprovante para o WhatsApp (48) 99971-0067.`;
+  const btn = document.getElementById('teleBtnPix');
+  btn.disabled = true;
+  try {
+    const input = document.getElementById('chatInput');
+    const rascunho = input.value;
+    input.value = msg;
+    await enviarMensagemChat();
+    if (input.value.trim() !== '') { mostrarToast('O Pix não foi enviado. Tente de novo.', 'erro'); return; }
+    input.value = TELE_PIX_COPIA_COLA;
+    await enviarMensagemChat();
+    if (input.value.trim() !== '') { mostrarToast('O código Pix não foi enviado. Clique em enviar de novo.', 'erro'); return; }
+    if (rascunho && rascunho.trim() && rascunho !== msg) teleColocarNoCampo(''); // o modelo antigo não volta para o campo
+    teleSalvar({ pixAte: ate, ofertaTxt: `${dh.data} às ${dh.hora}` });
+    teleStatus(`Pix enviado. Prazo até ${ate}. Sem comprovante até lá, libere o horário na agenda.`);
+    mostrarToast('Pix enviado ao paciente.', 'sucesso');
+  } finally {
+    btn.disabled = false;
+  }
+}
+function teleConfirmarPagamento() {
+  const dh = teleDataHora(); if (!dh) return;
+  const nome = teleNome();
+  teleColocarNoCampo(`Pagamento confirmado${nome ? ', ' + nome : ''}! ✅`
+    + `\nSua teleconsulta com o Dr. José Antonio Carvalho está marcada para ${dh.data}, às ${dh.hora}.`
+    + `\nNa véspera você recebe o link da sala de vídeo. Qualquer dúvida, estamos à disposição!`);
+  teleStatus('Mensagem de confirmação pronta. Confira, envie e depois conclua o card.');
+}
+
 async function enviarMensagemChat() {
   if (_enviandoMensagem) return;
 
@@ -2125,6 +2253,16 @@ window.addEventListener('DOMContentLoaded', function() {
       <div class="chat-carregando">Carregando conversa...</div>
     </div>
     <div class="chat-rodape">
+      <!-- 29/12: teleconsulta. A atendente escolhe data e horário e clica; para outra data, troca só os campos e clica de novo. -->
+      <div class="tele-barra" id="teleBarra">
+        <span class="tele-titulo">💻 Teleconsulta</span>
+        <label>Data <input type="date" id="teleData" onchange="teleGuardar()"></label>
+        <label>Horário <input type="time" id="teleHora" value="18:30" onchange="teleGuardar()"></label>
+        <button class="tele-btn" type="button" onclick="teleOferecerData()" title="Monta a mensagem com a data e o horário. Confira e clique em enviar.">📅 Oferecer data</button>
+        <button class="tele-btn pix" type="button" id="teleBtnPix" onclick="teleEnviarPix()" title="Só depois que o paciente confirmar a data">💳 Enviar Pix</button>
+        <button class="tele-btn ok" type="button" onclick="teleConfirmarPagamento()" title="Depois de conferir o comprovante no 0067">✅ Pagamento recebido</button>
+        <div class="tele-status" id="teleStatus"></div>
+      </div>
       <div class="chat-input-linha">
         <textarea class="chat-input" id="chatInput" rows="1" placeholder="Digite sua mensagem..." onkeydown="chatInputTeclado(event)" oninput="autoAjustarChatInput()"></textarea>
         <button class="chat-btn-enviar" id="chatBtnEnviar" onclick="enviarMensagemChat()"><svg class="icone-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="3" x2="10" y2="14"/><polygon points="21 3 14.5 21 10 14 3 9.5 21 3"/></svg></button>
